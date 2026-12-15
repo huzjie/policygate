@@ -1,0 +1,93 @@
+{
+  "name": "finance-ops",
+  "description": "财务/支付类代理：小额自动，中额审批，大额禁止；退款需原单号；双方角色分离（SOD）。",
+  "roles": {
+    "cashier": [],
+    "finance": ["cashier"],
+    "approver": [],
+    "auditor": ["cashier"]
+  },
+  "policies": [
+    {
+      "pid": "pay-small",
+      "effect": "permit",
+      "principal": "role:cashier",
+      "action": "pay.transfer",
+      "resource": "account:*",
+      "conditions": [
+        {"attr": "context.amount", "op": "lte", "values": [1000]},
+        {"attr": "context.ticket", "op": "exists", "values": [true]}
+      ],
+      "description": "1000 以内且带工单自动放行"
+    },
+    {
+      "pid": "pay-medium",
+      "effect": "ask",
+      "principal": "role:cashier",
+      "action": "pay.transfer",
+      "resource": "account:*",
+      "conditions": [
+        {"attr": "context.amount", "op": "between", "values": [1000.01, 50000]}
+      ],
+      "priority": 12,
+      "description": "中型金额走人工审批"
+    },
+    {
+      "pid": "forbid-pay-large",
+      "effect": "forbid",
+      "principal": "**",
+      "action": "pay.transfer",
+      "resource": "**",
+      "priority": 60,
+      "conditions": [
+        {"attr": "context.amount", "op": "gt", "values": [50000]}
+      ],
+      "description": "超过 5 万任何代理都不许动，只能人去银行"
+    },
+    {
+      "pid": "refund-needs-order",
+      "effect": "permit",
+      "principal": "role:cashier",
+      "action": "pay.refund",
+      "resource": "order:*",
+      "conditions": [
+        {"attr": "context.order_id", "op": "prefix", "values": ["ORD-"]}
+      ]
+    },
+    {
+      "pid": "forbid-self-approve",
+      "effect": "forbid",
+      "principal": "**",
+      "action": "approval.decide",
+      "resource": "**",
+      "priority": 70,
+      "conditions": [
+        {"attr": "context.approver", "op": "eq", "values": ["cashier-bot"]}
+      ],
+      "description": "发起方不得自己审批（SOD 职责分离）"
+    },
+    {
+      "pid": "auditor-read-only",
+      "effect": "permit",
+      "principal": "role:auditor",
+      "action": "ledger.read",
+      "resource": "**"
+    },
+    {
+      "pid": "forbid-auditor-write",
+      "effect": "forbid",
+      "principal": "role:auditor",
+      "action": "ledger.write",
+      "resource": "**",
+      "priority": 15,
+      "description": "审计员不得改账（哪怕他继承了 cashier）"
+    },
+    {
+      "pid": "fx-read",
+      "effect": "permit",
+      "principal": "role:finance",
+      "action": "fx.read",
+      "resource": "**"
+    }
+  ]
+}

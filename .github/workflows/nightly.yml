@@ -1,0 +1,134 @@
+name: Nightly
+
+on:
+  schedule:
+    - cron: "0 18 * * *"
+  workflow_dispatch:
+
+jobs:
+  stress:
+    name: Concurrency & audit integrity stress
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: HTTP bridge concurrency
+        run: |
+          python - <<'PY'
+          import json, os, sys, tempfile, threading, urllib.request
+          sys.path.insert(0, os.getcwd())
+          from policygate.runtime.config import RuntimeConfig
+          from policygate.runtime.gate import PolicyGate
+          from policygate.bridges.http_server import make_server
+
+          d = tempfile.mkdtemp()
+          cfg = RuntimeConfig(db_path=os.path.join(d, "pg.db"),
+                              audit_jsonl=os.path.join(d, "audit.jsonl"))
+          gate = PolicyGate(cfg)
+          gate.load_policy_file("configs/presets/coding-agent.json")
+          httpd = make_server(gate, "127.0.0.1", 0)
+          port = httpd.server_address[1]
+          t = threading.Thread(target=httpd.serve_forever, daemon=True)
+          t.start()
+
+          body = json.dumps({
+              "principal": {"pid": "codex", "roles": ["ops"]},
+              "action": "git.push",
+              "resource": {"kind": "repo", "rid": "acme/api",
+                           "attrs": {"branch": "feature/x"}},
+          }).encode()
+          errors = []
+
+          def hit():
+              try:
+                  req = urllib.request.Request(
+                      "http://127.0.0.1:%d/v1/check" % port, data=body,
+                      headers={"Content-Type": "application/json"}, method="POST")
+                  for _ in range(20):
+                      urllib.request.urlopen(req, timeout=5).read()
+              except Exception as e:
+                  errors.append(str(e))
+
+          ts = [threading.Thread(target=hit) for _ in range(10)]
+          for x in ts: x.start()
+          for x in ts: x.join()
+          httpd.shutdown(); httpd.server_close(); gate.close()
+          assert not errors, errors[:3]
+          print("HTTP 并发 10 线程 × 20 次：无错误")
+          PY
+
+      - name: Audit chain verifies after stress
+        run: |
+          python - <<'PY'
+          import tempfile, os, sys
+          sys.path.insert(0, os.getcwd())
+          from policygate.contract.model import Action, Principal, Resource
+          from policygate.runtime.config import RuntimeConfig
+          from policygate.runtime.gate import PolicyGate
+          from policygate.store.audit import verify_chain
+
+          d = tempfile.mkdtemp()
+          cfg = RuntimeConfig(db_path=os.path.join(d, "pg.db"),
+                              audit_jsonl=os.path.join(d, "audit.jsonl"))
+          with PolicyGate(cfg) as gate:
+              gate.load_policy_file("configs/presets/coding-agent.json")
+              ops = Principal("codex", frozenset({"ops", "viewer"}))
+              for i in range(200):
+                  gate.check(gate.build_request(
+                      ops, Action.parse("git.push"),
+                      Resource("repo", "acme/api",
+                               attrs={"branch": "feature/%d" % i})))
+          ok, probs = verify_chain(os.path.join(d, "audit.jsonl"))
+          assert ok, probs[:5]
+          print("200 条审计链校验通过")
+          PY
+
+      - name: Replay determinism
+        run: |
+          python - <<'PY'
+          import os, sys, tempfile
+          sys.path.insert(0, os.getcwd())
+          from policygate.contract.model import Action, Principal, Resource
+          from policygate.runtime.config import RuntimeConfig
+          from policygate.runtime.gate import PolicyGate
+          from policygate.runtime.replay import replay_batch
+
+          d = tempfile.mkdtemp()
+          cfg = RuntimeConfig(db_path=os.path.join(d, "pg.db"),
+                              audit_jsonl=os.path.join(d, "audit.jsonl"))
+          with PolicyGate(cfg) as gate:
+              gate.load_policy_file("configs/presets/coding-agent.json")
+              ops = Principal("codex", frozenset({"ops", "viewer"}))
+              for i in range(50):
+                  gate.check(gate.build_request(
+                      ops, Action.parse("git.push"),
+                      Resource("repo", "acme/api",
+                               attrs={"branch": "feature/%d" % i})))
+              out = replay_batch(gate.conn, limit=200)
+              assert out["total"] > 0 and out["mismatch"] == 0, out
+              print("重放确定性：%d 条全部一致" % out["total"])
+          PY
+
+  drift:
+    name: Preset drift check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Presets still load and differ
+        run: python tools/check_presets.py
+
+      - name: Schema unchanged
+        run: python tools/check_schema.py
+
+      - name: Layer direction
+        run: python tools/check_layers.py
+
+      - name: Dependency scan
+        run: python tools/check_deps.py

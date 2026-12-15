@@ -1,0 +1,25 @@
+apiVersion: v2
+name: policygate
+description: |
+  Policy-as-code authorization gateway for agent tool calls.
+  Zero dependencies, single-file SQLite storage, chained-hash audit log.
+
+  ⚠️ 本 chart 强制 replicas=1 且 volume 为 ReadWriteOnce。
+  SQLite 是单写者，多副本会同时写同一文件导致锁死。
+type: application
+version: 1.0.0
+appVersion: "1.0.0"
+keywords:
+  - ai
+  - agent
+  - authorization
+  - policy
+  - sqlite
+home: https://github.com/huzjie/policygate
+sources:
+  - https://github.com/huzjie/policygate
+maintainers:
+  - name: policygate maintainers
+    email: huzjie@example.com
+annotations:
+  category: AI

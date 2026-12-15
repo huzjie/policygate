@@ -1,0 +1,75 @@
+{
+  "name": "strict-audit",
+  "description": "强合规（金融/医疗）：只读也需工单，缺省全拒绝；任何破坏性动作必须审批。",
+  "roles": {
+    "reader": [],
+    "analyst": ["reader"],
+    "approver": []
+  },
+  "policies": [
+    {
+      "pid": "read-with-ticket",
+      "effect": "permit",
+      "principal": "role:reader",
+      "action": "**.read",
+      "resource": "**",
+      "conditions": [
+        {"attr": "context.ticket", "op": "prefix", "values": ["CHG-", "TASK-"]}
+      ]
+    },
+    {
+      "pid": "forbid-after-hours-destructive",
+      "effect": "forbid",
+      "principal": "**",
+      "action": "*",
+      "resource": "**",
+      "priority": 25,
+      "conditions": [
+        {"attr": "time.hour", "op": "between", "values": [0, 6]},
+        {"attr": "context.risk", "op": "gte", "values": [3]}
+      ],
+      "description": "凌晨 0-6 点禁止任何破坏性操作"
+    },
+    {
+      "pid": "ask-destructive",
+      "effect": "ask",
+      "principal": "role:analyst",
+      "action": "**",
+      "resource": "**",
+      "priority": 10,
+      "conditions": [
+        {"attr": "context.risk", "op": "gte", "values": [3]}
+      ]
+    },
+    {
+      "pid": "forbid-shared-resource",
+      "effect": "forbid",
+      "principal": "**",
+      "action": "**.delete",
+      "resource": "**",
+      "priority": 40,
+      "conditions": [
+        {"attr": "resource.tags", "op": "in", "values": ["shared", "system", "immutable"]}
+      ]
+    },
+    {
+      "pid": "approver-approve",
+      "effect": "permit",
+      "principal": "role:approver",
+      "action": "approval.decide",
+      "resource": "**"
+    },
+    {
+      "pid": "delegated-no-elevation",
+      "effect": "forbid",
+      "principal": "**",
+      "action": "**",
+      "resource": "**",
+      "priority": 50,
+      "conditions": [
+        {"attr": "principal.untrusted", "op": "eq", "values": [true]}
+      ],
+      "description": "标记为不可信的代理节点（如浏览器侧托管）任何调用都拒绝"
+    }
+  ]
+}

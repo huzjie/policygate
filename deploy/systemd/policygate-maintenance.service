@@ -1,0 +1,16 @@
+[Unit]
+Description=policygate maintenance (doctor + audit verify)
+Documentation=https://github.com/huzjie/policygate
+
+[Service]
+Type=oneshot
+User=policygate
+Group=policygate
+WorkingDirectory=/opt/policygate
+
+ExecStart=/bin/sh -c '\
+    /opt/policygate/venv/bin/python -m policygate --db /var/lib/policygate/policygate.db doctor && \
+    /opt/policygate/venv/bin/python -m policygate --db /var/lib/policygate/policygate.db audit verify'
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=policygate-maintenance

@@ -1,0 +1,197 @@
+# policygate 的 K8s 部署清单
+#
+# ⚠️ 三个"必须"，都是硬约束：
+#   1. replicas: 1        —— SQLite 单写者，多副本会锁死
+#   2. ReadWriteOnce      —— ReadWriteMany 通常是 NFS，WAL 会失效
+#   3. StatefulSet        —— 需要稳定身份绑定 PVC
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: policygate
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: policygate-policy
+  namespace: policygate
+data:
+  coding-agent.json: |
+    {
+      "name": "coding-agent",
+      "roles": {"viewer": [], "ops": [], "admin": ["ops"]},
+      "policies": [
+        {"pid": "read-any-repo", "effect": "permit", "principal": "role:viewer",
+         "action": "git.read", "resource": "repo:**"},
+        {"pid": "push-feature-branch", "effect": "permit", "principal": "role:ops",
+         "action": "git.push", "resource": "repo:**",
+         "conditions": [{"attr": "resource.attrs.branch", "op": "ne",
+                         "values": ["main", "master", "release/*"]}]},
+        {"pid": "forbid-push-main", "effect": "forbid", "principal": "**",
+         "action": "git.push", "resource": "repo:**", "priority": 20,
+         "conditions": [{"attr": "resource.attrs.branch", "op": "in",
+                         "values": ["main", "master", "release/*"]}]},
+        {"pid": "forbid-force-push", "effect": "forbid", "principal": "**",
+         "action": "git.push.force", "resource": "repo:**", "priority": 30},
+        {"pid": "ask-delete-repo", "effect": "ask", "principal": "role:ops",
+         "action": "repo.delete", "resource": "repo:**", "priority": 10}
+      ]
+    }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: policygate
+  namespace: policygate
+  labels:
+    app: policygate
+spec:
+  type: ClusterIP
+  selector:
+    app: policygate
+  ports:
+    - name: http
+      port: 8787
+      targetPort: http
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: policygate
+  namespace: policygate
+spec:
+  # ⚠️ 必须是 1。多副本会同时写同一个 SQLite 文件
+  replicas: 1
+  serviceName: policygate
+  selector:
+    matchLabels:
+      app: policygate
+  template:
+    metadata:
+      labels:
+        app: policygate
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: policygate
+          image: registry.example.com/policygate:1.0.0
+          imagePullPolicy: IfNotPresent
+          args:
+            - --db
+            - /var/lib/policygate/policygate.db
+            - serve
+            - --transport
+            - http
+            - --host
+            - 0.0.0.0
+            - --port
+            - "8787"
+          ports:
+            - name: http
+              containerPort: 8787
+              protocol: TCP
+          env:
+            - name: TZ
+              value: Asia/Shanghai
+            - name: PYTHONHASHSEED
+              value: "0"
+            - name: PYTHONUNBUFFERED
+              value: "1"
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/policygate
+            - name: policy
+              mountPath: /config
+              readOnly: true
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              cpu: "1"
+              memory: 256Mi
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            initialDelaySeconds: 3
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 3
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            initialDelaySeconds: 15
+            periodSeconds: 30
+            timeoutSeconds: 5
+            failureThreshold: 3
+          startupProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            failureThreshold: 30
+            periodSeconds: 2
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+      volumes:
+        - name: policy
+          configMap:
+            name: policygate-policy
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        # ⚠️ 必须 ReadWriteOnce。RWX 基本都是 NFS，WAL 在 NFS 上不可靠
+        accessModes: ["ReadWriteOnce"]
+        storageClassName: local-path
+        resources:
+          requests:
+            storage: 5Gi
+---
+# 每小时校验审计链
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: policygate-audit-verify
+  namespace: policygate
+spec:
+  schedule: "17 * * * *"
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 1
+      template:
+        spec:
+          restartPolicy: Never
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 10001
+            fsGroup: 10001
+          containers:
+            - name: verify
+              image: registry.example.com/policygate:1.0.0
+              command: ["python", "-m", "policygate",
+                        "--db", "/var/lib/policygate/policygate.db",
+                        "audit", "verify"]
+              volumeMounts:
+                - name: data
+                  mountPath: /var/lib/policygate
+              resources:
+                requests: {cpu: 50m, memory: 64Mi}
+                limits:   {cpu: 200m, memory: 128Mi}
+          volumes:
+            - name: data
+              persistentVolumeClaim:
+                claimName: data-policygate-0

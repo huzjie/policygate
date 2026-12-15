@@ -1,0 +1,35 @@
+{
+  "name": "multi-tenant",
+  "description": "多租户 SaaS：资源归属必须与主体租户一致，跨租户一律拒绝；共享资源只读。",
+  "roles": {
+    "member": [],
+    "owner": ["member"],
+    "platform-admin": []
+  },
+  "policies": [
+    {"pid": "same-tenant-read", "effect": "permit", "principal": "role:member",
+     "action": "**.read", "resource": "**",
+     "conditions": [{"attr": "resource.attrs.tenant", "op": "eq",
+                     "values": ["$principal.attrs.tenant"]}],
+     "description": "占位：见 policygate 里 $ 引用暂未实现，实际用条件 context.tenant 对比（见下方规则）"},
+    {"pid": "same-tenant-write", "effect": "permit", "principal": "role:owner",
+     "action": "**.write", "resource": "**",
+     "conditions": [{"attr": "context.tenant_match", "op": "eq", "values": [true]}]},
+    {"pid": "forbid-cross-tenant", "effect": "forbid", "principal": "**",
+     "action": "**", "resource": "**", "priority": 80,
+     "conditions": [{"attr": "context.tenant_match", "op": "eq", "values": [false]}],
+     "description": "跨租户调用（tenant_match=false）一律拒绝"},
+    {"pid": "shared-immutable", "effect": "forbid", "principal": "role:owner",
+     "action": "**.delete", "resource": "**", "priority": 60,
+     "conditions": [{"attr": "resource.tags", "op": "in", "values": ["shared"]}]},
+    {"pid": "platform-admin-audit", "effect": "permit", "principal": "role:platform-admin",
+     "action": "audit.read", "resource": "**"},
+    {"pid": "platform-admin-impersonation-forbidden", "effect": "forbid",
+     "principal": "role:platform-admin", "action": "user.impersonate",
+     "resource": "**", "priority": 90},
+    {"pid": "free-tier-quota", "effect": "permit", "principal": "role:member",
+     "action": "api.call", "resource": "**",
+     "conditions": [{"attr": "context.plan", "op": "in",
+                     "values": ["free", "pro", "enterprise"]}]}
+  ]
+}

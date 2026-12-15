@@ -1,0 +1,120 @@
+# policygate Helm values
+#
+# 三处不要改（除非你清楚后果）：
+#   replicaCount: 1
+#   persistence.accessModes: [ReadWriteOnce]
+#   persistence.storageClass: 本地盘
+
+replicaCount: 1
+
+image:
+  repository: registry.example.com/policygate
+  tag: "1.0.0"
+  pullPolicy: IfNotPresent
+
+nameOverride: ""
+fullnameOverride: ""
+
+service:
+  type: ClusterIP
+  port: 8787
+
+# 策略文件：会被渲染成 ConfigMap 挂到 /config/<policyFile>
+policy:
+  name: coding-agent
+  # 这里的规则就是 configs/presets/coding-agent.json 的内容（可自行替换）
+  rules:
+    - pid: read-any-repo
+      effect: permit
+      principal: role:viewer
+      action: git.read
+      resource: "repo:**"
+    - pid: push-feature-branch
+      effect: permit
+      principal: role:ops
+      action: git.push
+      resource: "repo:**"
+      conditions:
+        - attr: resource.attrs.branch
+          op: ne
+          values: ["main", "master", "release/*"]
+    - pid: forbid-push-main
+      effect: forbid
+      principal: "**"
+      action: git.push
+      resource: "repo:**"
+      priority: 20
+      conditions:
+        - attr: resource.attrs.branch
+          op: in
+          values: ["main", "master", "release/*"]
+    - pid: forbid-force-push
+      effect: forbid
+      principal: "**"
+      action: git.push.force
+      resource: "repo:**"
+      priority: 30
+    - pid: ask-delete-repo
+      effect: ask
+      principal: role:ops
+      action: repo.delete
+      resource: "repo:**"
+      priority: 10
+  roles:
+    viewer: []
+    ops: []
+    admin: ["ops"]
+
+persistence:
+  enabled: true
+  # ⚠️ 必须 ReadWriteOnce。RWX 通常是 NFS，SQLite WAL 在 NFS 上不可靠
+  accessModes:
+    - ReadWriteOnce
+  size: 5Gi
+  # ⚠️ 必须是本地盘存储类
+  storageClass: local-path
+  annotations: {}
+
+verify:
+  enabled: true
+  schedule: "17 * * * *"
+
+resources:
+  requests:
+    cpu: 50m
+    memory: 64Mi
+  limits:
+    cpu: "1"
+    memory: 256Mi
+
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 10001
+  runAsGroup: 10001
+  fsGroup: 10001
+  seccompProfile:
+    type: RuntimeDefault
+
+securityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities:
+    drop:
+      - ALL
+
+probes:
+  readiness:
+    initialDelaySeconds: 3
+    periodSeconds: 10
+    timeoutSeconds: 3
+  liveness:
+    initialDelaySeconds: 15
+    periodSeconds: 30
+    timeoutSeconds: 5
+  startup:
+    failureThreshold: 30
+    periodSeconds: 2
+
+nodeSelector: {}
+tolerations: []
+affinity: {}

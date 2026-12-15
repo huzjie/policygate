@@ -1,0 +1,14 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "policygate.fullname" . }}-policy
+  labels:
+    {{- include "policygate.labels" . | nindent 4 }}
+data:
+  {{ .Values.policy.name }}.json: |
+    {
+      "name": {{ .Values.policy.name | quote }},
+      "description": "managed by helm release {{ .Release.Name }}",
+      "roles": {{ .Values.policy.roles | toJson }},
+      "policies": {{ .Values.policy.rules | toJson }}
+    }

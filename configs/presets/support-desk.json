@@ -1,0 +1,31 @@
+{
+  "name": "support-desk",
+  "description": "客服代理：可读客户资料、可发邮件，不可导出全量数据，不可改权限；外发内容需审批。",
+  "roles": {
+    "agent": [],
+    "lead": ["agent"],
+    "admin": []
+  },
+  "policies": [
+    {"pid": "read-customer", "effect": "permit", "principal": "role:agent",
+     "action": "crm.read", "resource": "customer:*"},
+    {"pid": "send-email", "effect": "permit", "principal": "role:agent",
+     "action": "mail.send", "resource": "customer:*",
+     "conditions": [{"attr": "context.verified_recipient", "op": "eq", "values": [true]}]},
+    {"pid": "ask-bulk-export", "effect": "ask", "principal": "role:agent",
+     "action": "crm.export", "resource": "customer:**", "priority": 10},
+    {"pid": "forbid-export-all", "effect": "forbid", "principal": "role:agent",
+     "action": "crm.export", "resource": "customer:*", "priority": 40,
+     "conditions": [{"attr": "context.scope", "op": "eq", "values": ["all"]}]},
+    {"pid": "forbid-perm-change", "effect": "forbid", "principal": "role:agent",
+     "action": "iam.**", "resource": "**", "priority": 50},
+    {"pid": "lead-refund", "effect": "permit", "principal": "role:lead",
+     "action": "order.refund", "resource": "order:*",
+     "conditions": [{"attr": "context.amount", "op": "lte", "values": [500]}]},
+    {"pid": "ask-refund-over", "effect": "ask", "principal": "role:lead",
+     "action": "order.refund", "resource": "order:*", "priority": 8,
+     "conditions": [{"attr": "context.amount", "op": "gt", "values": [500]}]},
+    {"pid": "admin-all-read", "effect": "permit", "principal": "role:admin",
+     "action": "**.read", "resource": "**"}
+  ]
+}

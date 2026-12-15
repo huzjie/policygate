@@ -1,0 +1,53 @@
+[Unit]
+Description=policygate authorization gateway
+Documentation=https://github.com/huzjie/policygate
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=policygate
+Group=policygate
+WorkingDirectory=/opt/policygate
+
+ExecStart=/opt/policygate/venv/bin/python -m policygate \
+    --db /var/lib/policygate/policygate.db \
+    serve --transport http --host 127.0.0.1 --port 8787
+
+Restart=on-failure
+RestartSec=3
+StartLimitBurst=5
+StartLimitIntervalSec=60
+
+# ---- 安全加固 ----
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictNamespaces=true
+RestrictSUIDSGID=true
+LockPersonality=true
+MemoryDenyWriteExecute=true
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+
+# 只有数据目录可写
+ReadWritePaths=/var/lib/policygate
+
+# ---- 资源限制 ----
+MemoryMax=256M
+MemoryHigh=192M
+LimitNOFILE=8192
+TasksMax=64
+
+# ---- 日志 ----
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=policygate
+
+[Install]
+WantedBy=multi-user.target

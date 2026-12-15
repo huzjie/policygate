@@ -1,0 +1,18 @@
+{
+  "name": "local-dev",
+  "description": "本地开发：宽松但保留底线（禁 force push / 禁删库），环境变量 env=dev 放宽。",
+  "roles": {
+    "dev": []
+  },
+  "policies": [
+    {"pid": "dev-allow-all-dev", "effect": "permit", "principal": "role:dev",
+     "action": "**", "resource": "**",
+     "conditions": [{"attr": "context.env", "op": "eq", "values": ["dev"]}]},
+    {"pid": "forbid-force-push-local", "effect": "forbid", "principal": "**",
+     "action": "git.push.force", "resource": "**", "priority": 50},
+    {"pid": "forbid-drop-db-local", "effect": "forbid", "principal": "**",
+     "action": "db.drop", "resource": "**", "priority": 50},
+    {"pid": "sync-read", "effect": "permit", "principal": "role:dev",
+     "action": "sync.read", "resource": "**"}
+  ]
+}

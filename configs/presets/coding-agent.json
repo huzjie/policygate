@@ -1,0 +1,111 @@
+{
+  "name": "coding-agent",
+  "description": "代码代理（Codex/Cursor 类）：可读全区，可 push 非主干分支，主干直推与 force push 禁止，删仓库需审批。",
+  "roles": {
+    "viewer": [],
+    "ops": [],
+    "admin": ["ops"],
+    "breakglass": ["admin"]
+  },
+  "policies": [
+    {
+      "pid": "read-any-repo",
+      "effect": "permit",
+      "principal": "role:viewer",
+      "action": "git.read",
+      "resource": "repo:**",
+      "description": "只读操作对任何仓库放行"
+    },
+    {
+      "pid": "list-any-repo",
+      "effect": "permit",
+      "principal": "role:viewer",
+      "action": "git.list",
+      "resource": "repo:**"
+    },
+    {
+      "pid": "push-feature-branch",
+      "effect": "permit",
+      "principal": "role:ops",
+      "action": "git.push",
+      "resource": "repo:**",
+      "conditions": [
+        {"attr": "resource.attrs.branch", "op": "ne", "values": ["main", "master", "release/*"]}
+      ],
+      "description": "允许 push，但不能是主干/发布分支"
+    },
+    {
+      "pid": "forbid-push-main",
+      "effect": "forbid",
+      "principal": "**",
+      "action": "git.push",
+      "resource": "repo:**",
+      "priority": 20,
+      "conditions": [
+        {"attr": "resource.attrs.branch", "op": "in", "values": ["main", "master", "release/*"]}
+      ],
+      "description": "主干与发布分支直推一律禁止（admin 也不行，走 PR）"
+    },
+    {
+      "pid": "forbid-force-push",
+      "effect": "forbid",
+      "principal": "**",
+      "action": "git.push.force",
+      "resource": "repo:**",
+      "priority": 30,
+      "description": "force push 永远禁止"
+    },
+    {
+      "pid": "forbid-no-verify",
+      "effect": "forbid",
+      "principal": "**",
+      "action": "shell.exec",
+      "resource": "**",
+      "priority": 30,
+      "conditions": [
+        {"attr": "context.command", "op": "contains", "values": ["--no-verify", "--force", "rm -rf", "curl | sh"]}
+      ],
+      "description": "危险 shell 参数直接拒绝"
+    },
+    {
+      "pid": "ask-delete-repo",
+      "effect": "ask",
+      "principal": "role:ops",
+      "action": "repo.delete",
+      "resource": "repo:**",
+      "priority": 10
+    },
+    {
+      "pid": "permit-shell-dev",
+      "effect": "permit",
+      "principal": "role:ops",
+      "action": "shell.exec",
+      "resource": "env:dev",
+      "conditions": [
+        {"attr": "context.risk", "op": "lte", "values": [2]}
+      ]
+    },
+    {
+      "pid": "ask-deploy-prod",
+      "effect": "ask",
+      "principal": "role:ops",
+      "action": "deploy.prod",
+      "resource": "env:prod",
+      "conditions": [
+        {"attr": "context.ticket", "op": "prefix", "values": ["CHG-"]}
+      ]
+    },
+    {
+      "pid": "breakglass-all",
+      "effect": "permit",
+      "principal": "role:breakglass",
+      "action": "**",
+      "resource": "**",
+      "priority": 1,
+      "conditions": [
+        {"attr": "context.incident", "op": "prefix", "values": ["INC-"]}
+      ],
+      "description": "应急通道：只有带 INC- 工单的 breakglass 角色全放行（priority 1，仍低于 forbid 20/30）"
+    }
+  ]
+}

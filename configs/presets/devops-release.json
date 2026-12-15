@@ -1,0 +1,37 @@
+{
+  "name": "devops-release",
+  "description": "发布流水线：工作日白天可发测试/预发，生产发布要工单 + 审批；周末只读。",
+  "roles": {
+    "ci": [],
+    "release-manager": [],
+    "oncall": []
+  },
+  "policies": [
+    {"pid": "workday-deploy-staging", "effect": "permit", "principal": "role:ci",
+     "action": "deploy.*", "resource": "env:staging",
+     "conditions": [
+       {"attr": "time.weekday", "op": "in", "values": ["mon", "tue", "wed", "thu", "fri"]},
+       {"attr": "time.hour", "op": "between", "values": [9, 18]},
+       {"attr": "context.risk", "op": "lte", "values": [2]}]},
+    {"pid": "staging-needs-approval-outside-window", "effect": "ask",
+     "principal": "role:ci", "action": "deploy.*", "resource": "env:staging",
+     "priority": 10},
+    {"pid": "prod-deploy-with-ticket", "effect": "ask",
+     "principal": "role:release-manager", "action": "deploy.prod",
+     "resource": "env:prod", "priority": 15,
+     "conditions": [{"attr": "context.ticket", "op": "prefix", "values": ["CHG-"]}]},
+    {"pid": "forbid-prod-weekend", "effect": "forbid", "principal": "**",
+     "action": "deploy.prod", "resource": "env:prod", "priority": 60,
+     "conditions": [{"attr": "time.weekday", "op": "in",
+                     "values": ["sat", "sun"]}]},
+    {"pid": "oncall-rollback", "effect": "permit", "principal": "role:oncall",
+     "action": "deploy.rollback", "resource": "**",
+     "conditions": [{"attr": "context.incident", "op": "prefix", "values": ["INC-"]}]},
+    {"pid": "forbid-drop-db", "effect": "forbid", "principal": "role:ci",
+     "action": "db.drop", "resource": "**", "priority": 100},
+    {"pid": "forbid-force-push", "effect": "forbid", "principal": "role:ci",
+     "action": "git.push.force", "resource": "**", "priority": 100},
+    {"pid": "ci-run-tests", "effect": "permit", "principal": "role:ci",
+     "action": "ci.test", "resource": "repo:**"}
+  ]
+}
